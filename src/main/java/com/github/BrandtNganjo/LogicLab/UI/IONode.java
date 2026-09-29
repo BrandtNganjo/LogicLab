@@ -7,7 +7,7 @@ public class IONode extends Node{
     // True if this Node provides a signal TO the circuit
     // False if Node reads a signal FROM the circuit
     public final boolean isInput;
-    private LogicState state = LogicState.UNKNOWN;
+    private LogicState state = LogicState.LOW;
 
     public IONode(int x, int y, boolean isInput) {
         super(x, y, isInput ? "Input" : "Output");
@@ -16,7 +16,9 @@ public class IONode extends Node{
         this.height = 40;
 
         if(isInput) {
-            outputs.add(new Pin(true, this, "OUT"));
+            Pin output = new Pin(true, this, "OUT");
+            output.setState(LogicState.LOW);
+            outputs.add(output);
         } else {
             inputs.add(new Pin(false, this, "IN"));
         }
@@ -33,6 +35,10 @@ public class IONode extends Node{
 
     public void setState(LogicState state) {
         if(!isInput) {
+            return;
+        }
+
+        if(this.state == state) {
             return;
         }
 
@@ -63,7 +69,11 @@ public class IONode extends Node{
         if(isInput) {
             outputs.get(0).transmit(state);
         } else {
-            state = inputs.get(0).getState();
+            LogicState newState = inputs.get(0).getState();
+
+            if(state != newState) {
+                state = newState;
+            }
         }
     }
 

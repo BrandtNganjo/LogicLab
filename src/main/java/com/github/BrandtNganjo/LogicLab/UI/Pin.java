@@ -14,14 +14,12 @@ public class Pin {
     private LogicState state;
 
     public Pin(boolean isOutput, Node parent, String name) {
-        if(!isOutput) {
-            this.state = LogicState.LOW;
-        } else {
-            this.state = LogicState.UNKNOWN;
-        }
         this.isOutput = isOutput;
         this.parent = parent;
         this.name = name;
+        this.state = isOutput
+                ? LogicState.UNKNOWN
+                : LogicState.LOW;
     }
 
     public String getName() {
@@ -52,6 +50,10 @@ public class Pin {
         return true;
     }
 
+    public void resetState()  {
+        setState(LogicState.UNKNOWN);
+    }
+
     public boolean transmit(LogicState newState) {
         return setState(newState);
     }
@@ -59,13 +61,15 @@ public class Pin {
     public void toggle() {
         if(!isOutput) return;
 
-        state = switch (state) {
+        LogicState newState = switch (state) {
             case LOW -> LogicState.HIGH;
             case HIGH -> LogicState.LOW;
             case UNKNOWN -> LogicState.HIGH;
         };
 
-        parent.markForUpdate();
+        if(setState(newState)) {
+            parent.markForUpdate();
+        }
     }
 
     public boolean contains(int px, int py) {

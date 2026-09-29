@@ -50,6 +50,9 @@ public class GraphPanel extends JPanel {
     public void addNode(Node node) {
         node.setSimulator(simulator);
         circuit.addNode(node);
+        simulator.queueNode(node);
+        simulator.processQueue();
+        repaint();
     }
 
     private void initiateMouseListeners() {
@@ -199,7 +202,7 @@ public class GraphPanel extends JPanel {
             circuit.connect(output, input);
             simulator.processQueue();
         } catch(IllegalArgumentException e) {
-            System.out.println(e.getMessage());
+            System.out.println("Could not connect pins: " + e.getMessage());
         }
         repaint();
     }

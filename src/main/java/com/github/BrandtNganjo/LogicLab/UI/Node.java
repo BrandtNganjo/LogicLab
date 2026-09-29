@@ -15,7 +15,7 @@ public abstract class Node {
     public List<Pin> inputs = new ArrayList<>();
     public List<Pin> outputs = new ArrayList<>();
 
-    public LogicSim activeSimulator;
+    private LogicSim activeSimulator;
 
     public Node(int x, int y, String name) {
         this.x = x;
@@ -43,6 +43,10 @@ public abstract class Node {
         if(activeSimulator != null) {
             activeSimulator.queueNode(this);
         }
+    }
+
+    public LogicSim getSimulator() {
+        return activeSimulator;
     }
 
     public boolean contains(int px, int py) {

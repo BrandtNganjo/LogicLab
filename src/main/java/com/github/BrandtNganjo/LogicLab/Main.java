@@ -4,7 +4,7 @@ import com.github.BrandtNganjo.LogicLab.UI.Scene;
 import javax.swing.*;
 
 public class Main {
-    static void main() {
-        SwingUtilities.invokeLater(Scene::new);;
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(Scene::new);
     }
 }

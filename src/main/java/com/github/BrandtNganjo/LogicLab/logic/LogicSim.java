@@ -15,9 +15,10 @@ public class LogicSim {
         UNSTABLE
     }
 
-    private static final int MAX_DELTA_CYCLES = 1000;
+    private static final int MAX_PROCESSED_NODES = 1000;
 
     private final Queue<Node> updateQueue = new ArrayDeque<>();
+    private final Set<Node> queuedNodes = new HashSet<>();
     private final Circuit circuit;
     private SimulationStatus status = SimulationStatus.STABLE;
 
@@ -47,7 +48,8 @@ public class LogicSim {
     }
 
     public void queueNode(Node node) {
-        if(node != null && !updateQueue.contains(node)) {
+        if(node == null) return;
+        if(queuedNodes.add(node)) {
             updateQueue.add(node);
         }
     }
@@ -56,6 +58,7 @@ public class LogicSim {
         if (evaluating) return;
 
         updateQueue.clear();
+        queuedNodes.clear();
 
         for(Node node : circuit.getNodes()) {
             queueNode(node);
@@ -71,18 +74,18 @@ public class LogicSim {
         status = SimulationStatus.STABLE;
 
         try {
-            int deltaCycles = 0;
+            int processedNodes = 0;
 
             while(!updateQueue.isEmpty()) {
-               deltaCycles++;
-
-               if(deltaCycles > MAX_DELTA_CYCLES) {
+               if(processedNodes++ >= MAX_PROCESSED_NODES) {
                    status = SimulationStatus.UNSTABLE;
                    updateQueue.clear();
+                   queuedNodes.clear();
                    break;
                }
 
                Node node = updateQueue.poll();
+               queuedNodes.remove(node);
 
                node.evaluate();
 

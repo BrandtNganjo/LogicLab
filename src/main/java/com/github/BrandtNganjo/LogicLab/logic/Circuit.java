@@ -30,17 +30,28 @@ public class Circuit {
     }
 
     public void removeNode(Node node) {
-        if(node == null) {
-            return;
+        if(node == null) return;
+
+        if(!nodes.remove(node)) return;
+
+        List<Wire> removedWires = new ArrayList<>();
+
+        for(Wire wire : wires) {
+            if(wire.start.parent == node || wire.end.parent == node) {
+                removedWires.add(wire);
+            }
         }
 
-        if(!nodes.remove(node)) {
-            return;
+        for(Wire wire : removedWires) {
+            wires.remove(wire);
+
+            if(wire.end.parent != node) {
+                wire.end.resetState();
+                wire.end.parent.markForUpdate();
+            }
         }
 
-        wires.removeIf(wire ->
-                wire.start.parent == node
-                || wire.end.parent == node);
+        node.setSimulator(null);
     }
 
     public Wire connect(Pin output, Pin input) {
@@ -56,7 +67,20 @@ public class Circuit {
             throw new IllegalArgumentException("A node cannot connect to itself");
         }
 
-        wires.removeIf(wire -> wire.end == input);
+        Wire existingWire = null;
+
+        for(Wire wire : wires) {
+            if(wire.end == input) {
+                existingWire = wire;
+                break;
+            }
+        }
+
+        if(existingWire != null) {
+            wires.remove(existingWire);
+            input.resetState();
+        }
+
         Wire wire = new Wire(output, input);
         wires.add(wire);
         wire.push();
@@ -70,20 +94,46 @@ public class Circuit {
     }
 
     public void removeWire(Wire wire) {
-        if(wire != null && wires.remove(wire)) {
-            if(!wire.end.isOutput) {
-                wire.end.setState(LogicState.UNKNOWN);
-                wire.end.parent.markForUpdate();
-            }
-        }
+        if(wire == null) return;
+        if(!wires.remove(wire)) return;
+        wire.end.resetState();
+        wire.end.parent.markForUpdate();
     }
 
-    public void removeConnectionsAt(Pin p) {
-        if(p.isOutput) {
-            wires.removeIf(wire -> wire.start == p);
+    public void removeConnectionsAt(Pin pin) {
+        if(pin == null) return;
+
+        if(pin.isOutput) {
+            List<Wire> removedWires = new ArrayList<>();
+
+            for (Wire wire : wires) {
+                if (wire.start == pin) {
+                    removedWires.add(wire);
+                }
+            }
+
+            for(Wire wire : removedWires) {
+                wires.remove(wire);
+
+                wire.end.resetState();
+                wire.end.parent.markForUpdate();
+            }
+
         } else {
-            wires.removeIf(wire -> wire.end == p);
-            p.setState(LogicState.UNKNOWN);
+            List<Wire> removedWires = new ArrayList<>();
+
+            for (Wire wire : wires) {
+                if (wire.end == pin) {
+                    removedWires.add(wire);
+                }
+            }
+
+            for(Wire wire : removedWires) {
+                wires.remove(wire);
+            }
+
+            pin.resetState();
+            pin.parent.markForUpdate();
         }
     }
 }
