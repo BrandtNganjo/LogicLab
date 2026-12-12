@@ -1,60 +1,55 @@
 package com.github.BrandtNganjo.LogicLab.logic;
 
-import com.github.BrandtNganjo.LogicLab.UI.Node;
-import com.github.BrandtNganjo.LogicLab.UI.Pin;
-import com.github.BrandtNganjo.LogicLab.UI.Wire;
-
 import java.util.List;
 import java.util.ArrayList;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.Collections;
 
 public class Circuit {
-    private final List<Node> nodes = new ArrayList<>();
-    private final List<Wire> wires = new ArrayList<>();
+    private final List<SimNode> nodes = new ArrayList<>();
+    private final List<SimWire> wires = new ArrayList<>();
 
-    public List<Node> getNodes() {
+    public List<SimNode> getNodes() {
         return Collections.unmodifiableList(nodes);
     }
 
-    public List<Wire> getWires() {
+    public List<SimWire> getWires() {
         return Collections.unmodifiableList(wires);
     }
 
-    public void addNode(Node node) {
-        if(node == null) {
-            throw new IllegalArgumentException( "Node cannot be null");
-        }
+    public void addNode(SimNode node) {
+        if(node == null) throw new IllegalArgumentException( "Node cannot be null");
         if(!nodes.contains(node)) {
             nodes.add(node);
         }
     }
 
-    public void removeNode(Node node) {
-        if(node == null) return;
+    public Set<SimNode> removeNode(SimNode node) {
+        Set<SimNode> affected = new HashSet<>();
 
-        if(!nodes.remove(node)) return;
+        if(node == null || !nodes.remove(node)) return affected;
 
-        List<Wire> removedWires = new ArrayList<>();
+        List<SimWire> toRemove = new ArrayList<>();
 
-        for(Wire wire : wires) {
+        for(SimWire wire : wires) {
             if(wire.start.parent == node || wire.end.parent == node) {
-                removedWires.add(wire);
+                toRemove.add(wire);
             }
         }
 
-        for(Wire wire : removedWires) {
+        for(SimWire wire : toRemove) {
             wires.remove(wire);
-
+            wire.disconnect();
             if(wire.end.parent != node) {
                 wire.end.resetState();
-                wire.end.parent.markForUpdate();
+                affected.add(wire.end.parent);
             }
         }
-
-        node.setSimulator(null);
+        return affected;
     }
 
-    public Wire connect(Pin output, Pin input) {
+    public SimWire connect(SimPin output, SimPin input) {
         if(output == null || input == null) {
             throw new IllegalArgumentException("Pins cannot be null");
         }
@@ -63,77 +58,51 @@ public class Circuit {
             throw new IllegalArgumentException("A connection must go output -> input");
         }
 
-        if(output.parent == input.parent) {
-            throw new IllegalArgumentException("A node cannot connect to itself");
-        }
+        SimWire existing = null;
 
-        Wire existingWire = null;
-
-        for(Wire wire : wires) {
+        for(SimWire wire : wires) {
             if(wire.end == input) {
-                existingWire = wire;
+                existing = wire;
                 break;
             }
         }
 
-        if(existingWire != null) {
-            wires.remove(existingWire);
-            input.resetState();
+        if(existing != null) {
+            wires.remove(existing);
+            existing.disconnect();
         }
 
-        Wire wire = new Wire(output, input);
+        SimWire wire = new SimWire(output, input);
         wires.add(wire);
-        wire.push();
+        input.setState(output.getState());
         return wire;
     }
 
-    public void bringNodeToFront(Node node) {
-        if(node != null && nodes.remove(node)) {
-            nodes.add(node);
-        }
-    }
-
-    public void removeWire(Wire wire) {
-        if(wire == null) return;
-        if(!wires.remove(wire)) return;
+    public SimNode removeWire(SimWire wire) {
+        if(wire == null || !wires.remove(wire)) return null;
+        wire.disconnect();
         wire.end.resetState();
-        wire.end.parent.markForUpdate();
+        return wire.end.parent;
     }
 
-    public void removeConnectionsAt(Pin pin) {
-        if(pin == null) return;
+    public Set<SimNode> removeConnectionsAt(SimPin pin) {
+        Set<SimNode> affected = new HashSet<>();
+        if(pin == null) return affected;
 
-        if(pin.isOutput) {
-            List<Wire> removedWires = new ArrayList<>();
-
-            for (Wire wire : wires) {
-                if (wire.start == pin) {
-                    removedWires.add(wire);
-                }
+        List<SimWire> toRemove = new ArrayList<>();
+        for(SimWire wire : wires) {
+            if((pin.isOutput && wire.start == pin)
+            || (!pin.isOutput && wire.end == pin)) {
+                toRemove.add(wire);
             }
-
-            for(Wire wire : removedWires) {
-                wires.remove(wire);
-
-                wire.end.resetState();
-                wire.end.parent.markForUpdate();
-            }
-
-        } else {
-            List<Wire> removedWires = new ArrayList<>();
-
-            for (Wire wire : wires) {
-                if (wire.end == pin) {
-                    removedWires.add(wire);
-                }
-            }
-
-            for(Wire wire : removedWires) {
-                wires.remove(wire);
-            }
-
-            pin.resetState();
-            pin.parent.markForUpdate();
         }
+
+        for(SimWire wire : toRemove) {
+            wires.remove(wire);
+            wire.disconnect();
+            wire.end.resetState();
+            affected.add(wire.end.parent);
+        }
+        return affected;
     }
 }

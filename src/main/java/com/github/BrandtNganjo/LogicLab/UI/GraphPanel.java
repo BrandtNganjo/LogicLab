@@ -1,103 +1,124 @@
 package com.github.BrandtNganjo.LogicLab.UI;
 
-import com.github.BrandtNganjo.LogicLab.logic.Circuit;
-import com.github.BrandtNganjo.LogicLab.logic.LogicSim;
+import com.github.BrandtNganjo.LogicLab.logic.*;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.event.*;
-import java.util.ArrayList;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.CubicCurve2D;
+import java.util.*;
 import java.util.List;
-
 
 public class GraphPanel extends JPanel {
 
-    public final Circuit circuit;
-    public final LogicSim simulator;
+    private static final int PIN_HIT_RADIUS = PinView.RADIUS + 5;
 
-    private Node draggedNode;
+    public Circuit circuit;
+    public LogicSim simulator;
 
+    private final List<NodeView> nodeViews = new ArrayList<>();
+    private final Map<SimPin, PinView> pinViews = new HashMap<>();
+
+    private NodeView draggedNode;
     private int dragOffsetX;
     private int dragOffsetY;
 
-    private Pin wiringFrom;
-    private Pin hoveredPin;
+    private PinView wiringFrom;
+    private PinView hoveredPin;
+    private SimWire hoveredWire;
 
     private int mouseX;
     private int mouseY;
 
-
     public GraphPanel() {
+        this(new Circuit(), Map.of());
+    }
+
+    public GraphPanel(Circuit circuit) {
+        this(circuit, Map.of());
+    }
+
+    public GraphPanel(Circuit circuit, Map<UUID, Point> positions) {
         setBackground(new Color(30, 30, 30));
-        this.circuit = new Circuit();
+        this.circuit = circuit;
         this.simulator = new LogicSim(circuit);
 
-        IONode a = new IONode(80, 150, true);
-        IONode b = new IONode(80, 300, true);
-        NANDNode nand = new NANDNode(300, 210);
-        NANDNode nand2 = new NANDNode(300, 410);
-        IONode output = new IONode(550,235,false);
-        addNode(a);
-        addNode(b);
-        addNode(nand);
-        addNode(nand2);
-        addNode(output);
-        //add and connect nodes
+        int defaultX = 60;
+        for(SimNode node : circuit.getNodes()) {
+            Point pos = positions.getOrDefault(node.getId(), new Point(defaultX, 100));
+            registerView(new NodeView(node, pos.x, pos.y));
+            defaultX += 120;
+        }
+
         simulator.evaluateAll();
         initiateMouseListeners();
     }
 
-    public void addNode(Node node) {
-        node.setSimulator(simulator);
-        circuit.addNode(node);
-        simulator.queueNode(node);
-        simulator.processQueue();
+    public void clear() {
+        this.circuit = new Circuit();
+        this.simulator = new LogicSim(circuit);
+        nodeViews.clear();
+        pinViews.clear();
+        draggedNode = null;
+        wiringFrom = null;
+        hoveredPin = null;
+        hoveredWire = null;
         repaint();
     }
 
-    private void initiateMouseListeners() {
+    public void addNode(SimNode node, int x, int y) {
+        circuit.addNode(node);
+        registerView(new NodeView(node, x, y));
+        simulator.markDirty(node);
+        simulator.settle();
+        repaint();
+    }
 
+    public Map<UUID, Point> getNodePositions() {
+        Map<UUID, Point> positions = new HashMap<>();
+        for(NodeView view : nodeViews) {
+            positions.put(view.model.getId(), new Point(view.x, view.y));
+        }
+        return positions;
+    }
+
+    private void registerView(NodeView view) {
+        nodeViews.add(view);
+        for(PinView pv : view.inputViews) pinViews.put(pv.model, pv);
+        for(PinView pv : view.outputViews) pinViews.put(pv.model, pv);
+    }
+
+    private void initiateMouseListeners() {
         MouseAdapter ma = new MouseAdapter() {
 
             @Override
             public void mousePressed(MouseEvent e) {
-
                 mouseX = e.getX();
                 mouseY = e.getY();
 
-                if (SwingUtilities.isRightMouseButton(e)) {
-                    handleRightClick(e.getX(), e.getY());
+                if(SwingUtilities.isRightMouseButton(e)) {
+                    handleRightClick(mouseX, mouseY);
                     return;
                 }
 
-                if (SwingUtilities.isLeftMouseButton(e)) {
-
-                    Pin pin = getPinAt(e.getX(), e.getY());
-
-                    if (pin != null) {
-
-                        if (pin.isOutput) {
-                            wiringFrom = pin;
-                            hoveredPin = null;
-                            repaint();
-                        }
-
+                if(SwingUtilities.isLeftMouseButton(e)) {
+                    PinView pin = getPinAt(mouseX, mouseY);
+                    if(pin != null) {
+                        wiringFrom = pin;
+                        hoveredPin = null;
+                        repaint();
                         return;
                     }
 
-                    for(int i = circuit.getNodes().size() - 1; i >= 0; i--) {
-
-                        Node n = circuit.getNodes().get(i);
-
-                        if (n.contains(e.getX(), e.getY())) {
-
-                            draggedNode = n;
-
-                            dragOffsetX = e.getX() - n.x;
-                            dragOffsetY = e.getY() - n.y;
-
-                            circuit.bringNodeToFront(n);
-
+                    for(int i = nodeViews.size() - 1; i >= 0; i--) {
+                        NodeView view = nodeViews.get(i);
+                        if(view.contains(mouseX, mouseY)) {
+                            draggedNode = view;
+                            dragOffsetX = mouseX - view.x;
+                            dragOffsetY = mouseY - view.y;
+                            nodeViews.remove(i);
+                            nodeViews.add(view);
                             repaint();
                             return;
                         }
@@ -107,56 +128,58 @@ public class GraphPanel extends JPanel {
 
             @Override
             public void mouseDragged(MouseEvent e) {
-
                 mouseX = e.getX();
                 mouseY = e.getY();
 
                 if(wiringFrom != null) {
-                    hoveredPin = findInputAt(e.getX(), e.getY());
+                    hoveredPin = findCompatibleTargetAt(mouseX, mouseY, wiringFrom);
                     repaint();
                     return;
                 }
 
                 if(draggedNode != null) {
-
-                    draggedNode.x = e.getX() - dragOffsetX;
-                    draggedNode.y = e.getY() - dragOffsetY;
-
-                    draggedNode.updatePins();
-
+                    draggedNode.x = mouseX - dragOffsetX;
+                    draggedNode.y = mouseY - dragOffsetY;
+                    draggedNode.updateSizeAndPins();
                     repaint();
                 }
             }
 
             @Override
             public void mouseMoved(MouseEvent e) {
-
                 mouseX = e.getX();
                 mouseY = e.getY();
 
+                PinView prevPin = hoveredPin;
+                SimWire prevWire = hoveredWire;
+
                 if(wiringFrom != null) {
-                    hoveredPin = findInputAt(e.getX(), e.getY());
+                    hoveredPin = findCompatibleTargetAt(mouseX, mouseY, wiringFrom);
+                    hoveredWire = null;
+                } else {
+                    hoveredPin = getPinAt(mouseX, mouseY);
+                    hoveredWire =(hoveredPin == null) ? findWireAt(mouseX, mouseY) : null;
+                }
+
+                if(hoveredPin != prevPin || hoveredWire != prevWire) {
                     repaint();
                 }
             }
 
             @Override
             public void mouseReleased(MouseEvent e) {
-
                 mouseX = e.getX();
                 mouseY = e.getY();
 
                 if(wiringFrom != null) {
-
-                    Pin input = findInputAt(e.getX(), e.getY());
-
-                    if (input != null) {
-                        connect(wiringFrom, input);
+                    PinView target = findCompatibleTargetAt(mouseX, mouseY, wiringFrom);
+                    if(target != null) {
+                        SimPin out = wiringFrom.model.isOutput ? wiringFrom.model : target.model;
+                        SimPin in = wiringFrom.model.isOutput ? target.model : wiringFrom.model;
+                        connect(out, in);
                     }
-
                     wiringFrom = null;
-                    hoveredPin = null;
-
+                    hoveredPin = getPinAt(mouseX, mouseY);
                     repaint();
                 }
 
@@ -168,39 +191,40 @@ public class GraphPanel extends JPanel {
         addMouseMotionListener(ma);
     }
 
-    private Pin getPinAt(int x, int y) {
-
-        for(int i = circuit.getNodes().size() - 1; i >= 0; i--) {
-
-            Pin pin = circuit.getNodes().get(i).getPinAt(x, y);
-
-            if(pin != null) {
-                return pin;
+    private PinView getPinAt(int x, int y) {
+        for(int i = nodeViews.size() - 1; i >= 0; i--) {
+            NodeView nv = nodeViews.get(i);
+            for(PinView p : nv.inputViews) {
+                if(isNearPin(p, x, y)) return p;
+            }
+            for(PinView p : nv.outputViews) {
+                if(isNearPin(p, x, y)) return p;
             }
         }
-
         return null;
     }
 
-    private Pin findInputAt(int x, int y) {
-
-        for(Node node : circuit.getNodes()) {
-
-            for(Pin pin : node.inputs) {
-
-                if(pin.contains(x, y)) {
-                    return pin;
-                }
+    private PinView findCompatibleTargetAt(int x, int y, PinView source) {
+        for(NodeView view : nodeViews) {
+            List<PinView> candidates = source.model.isOutput ? view.inputViews : view.outputViews;
+            for(PinView pin : candidates) {
+                if(isNearPin(pin, x, y)) return pin;
             }
         }
-
         return null;
     }
 
-    private void connect(Pin output, Pin input) {
+    private boolean isNearPin(PinView p, int x, int y) {
+        int dx = x - p.x;
+        int dy = y - p.y;
+        return(dx * dx + dy * dy) <=(PIN_HIT_RADIUS * PIN_HIT_RADIUS);
+    }
+
+    private void connect(SimPin output, SimPin input) {
         try {
             circuit.connect(output, input);
-            simulator.processQueue();
+            simulator.markDirty(input.parent);
+            simulator.settle();
         } catch(IllegalArgumentException e) {
             System.out.println("Could not connect pins: " + e.getMessage());
         }
@@ -208,143 +232,155 @@ public class GraphPanel extends JPanel {
     }
 
     private void handleRightClick(int x, int y) {
-
-        Pin pin = getPinAt(x, y);
-
+        PinView pin = getPinAt(x, y);
         if(pin != null) {
-            if (pin.isOutput
-                    && pin.parent instanceof IONode io
-                    && io.isInput()) {
-                io.toggleState();
-                simulator.processQueue();
+            if(pin.model.isOutput && pin.model.parent instanceof InputNode inputNode) {
+                inputNode.toggle();
+                simulator.markDirty(inputNode);
+                simulator.settle();
                 repaint();
                 return;
             }
 
-            circuit.removeConnectionsAt(pin);
-            simulator.processQueue();
+            simulator.markDirty(circuit.removeConnectionsAt(pin.model));
+            simulator.settle();
             repaint();
             return;
         }
 
-        Wire wire = findWireAt(x,y);
-
+        SimWire wire = findWireAt(x, y);
         if(wire != null) {
-            circuit.removeWire(wire);
-            simulator.processQueue();
+            simulator.markDirty(circuit.removeWire(wire));
+            simulator.settle();
+            hoveredWire = null;
             repaint();
+        }
+
+        for(int i = nodeViews.size() - 1; i >= 0; i--) {
+            NodeView view = nodeViews.get(i);
+            if(view.contains(x, y)) {
+                removeNodeView(view);
+                return;
+            }
         }
     }
 
-    private Wire findWireAt(int x, int y) {
+    private SimWire findWireAt(int x, int y) {
+        for(SimWire wire : circuit.getWires()) {
+            PinView start = pinViews.get(wire.start);
+            PinView end = pinViews.get(wire.end);
+            if(start == null || end == null) continue;
 
-        for(Wire wire : circuit.getWires()) {
-
-            if(distanceToLineSegment(
-                    x,
-                    y,
-                    wire.start.x,
-                    wire.start.y,
-                    wire.end.x,
-                    wire.end.y
-            ) <= 7) {
+            if(distanceToBezier(x, y, start.x, start.y, end.x, end.y) <= 8) {
                 return wire;
             }
         }
-
         return null;
     }
 
-    private double distanceToLineSegment(
-            double px,
-            double py,
-            double x1,
-            double y1,
-            double x2,
-            double y2
-    ) {
+    private void removeNodeView(NodeView view) {
+        Set<SimNode> affected = circuit.removeNode(view.model);
+        nodeViews.remove(view);
+        for(PinView pv : view.inputViews) pinViews.remove(pv.model);
+        for(PinView pv : view.outputViews) pinViews.remove(pv.model);
+        if(draggedNode == view) draggedNode = null;
 
-        double dx = x2 - x1;
-        double dy = y2 - y1;
+        simulator.markDirty(affected);
+        simulator.settle();
+        repaint();
+    }
 
-        if(dx == 0 && dy == 0) {
-            return Math.hypot(px - x1, py - y1);
+    private CubicCurve2D makeWireCurve(int x1, int y1, int x2, int y2) {
+        double dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+        return new CubicCurve2D.Double(x1, y1, x1 + dx, y1, x2 - dx, y2, x2, y2);
+    }
+
+    private double distanceToBezier(double px, double py, int x1, int y1, int x2, int y2) {
+        double dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+        double cx1 = x1 + dx, cy1 = y1;
+        double cx2 = x2 - dx, cy2 = y2;
+        double minDist = Double.MAX_VALUE;
+        int steps = 20;
+        for(int i = 0; i <= steps; i++) {
+            double t = i /(double) steps;
+            double u = 1 - t;
+            double bx = u*u*u*x1 + 3*u*u*t*cx1 + 3*u*t*t*cx2 + t*t*t*x2;
+            double by = u*u*u*y1 + 3*u*u*t*cy1 + 3*u*t*t*cy2 + t*t*t*y2;
+            minDist = Math.min(minDist, Math.hypot(px - bx, py - by));
         }
-
-        double t =
-                ((px - x1) * dx + (py - y1) * dy)
-                        / (dx * dx + dy * dy);
-
-        t = Math.clamp(t, 0, 1);
-
-        double closestX = x1 + t * dx;
-        double closestY = y1 + t * dy;
-
-        return Math.hypot(px - closestX, py - closestY);
+        return minDist;
     }
 
     @Override
     protected void paintComponent(Graphics g) {
-
         super.paintComponent(g);
+        Graphics2D g2d =(Graphics2D) g;
+        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-        Graphics2D g2d = (Graphics2D) g;
-
-        g2d.setRenderingHint(
-                RenderingHints.KEY_ANTIALIASING,
-                RenderingHints.VALUE_ANTIALIAS_ON
-        );
-
-        // Render all Nodes
-        for(Node n : circuit.getNodes()) {
-            n.draw(g2d);
+        // 1. Draw nodes
+        for(NodeView view : nodeViews) {
+            view.draw(g2d);
         }
 
-        //Render all wires
-        g2d.setStroke(new BasicStroke(3));
+        // 2. Draw wires
+        for(SimWire w : circuit.getWires()) {
+            PinView start = pinViews.get(w.start);
+            PinView end = pinViews.get(w.end);
+            if(start == null || end == null) continue;
 
-        for(Wire w : circuit.getWires()) {
+            boolean isHovered =(w == hoveredWire);
+            g2d.setStroke(new BasicStroke(isHovered ? 5f : 3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 
-            g2d.setColor(Color.LIGHT_GRAY);
+            if(isHovered) {
+                g2d.setColor(Color.WHITE);
+            } else if(w.start.getState() == LogicState.HIGH) {
+                g2d.setColor(new Color(96, 204, 108));
+            } else {
+                g2d.setColor(new Color(140, 140, 140));
+            }
 
-            g2d.drawLine(
-                    w.start.x,
-                    w.start.y,
-                    w.end.x,
-                    w.end.y
-            );
+            g2d.draw(makeWireCurve(start.x, start.y, end.x, end.y));
         }
 
+        // 3. Draw active wiring preview(snaps to valid hoveredPin)
         if(wiringFrom != null) {
+            int targetX =(hoveredPin != null) ? hoveredPin.x : mouseX;
+            int targetY =(hoveredPin != null) ? hoveredPin.y : mouseY;
 
-            g2d.setColor(Color.YELLOW);
+            g2d.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2d.setColor(hoveredPin != null ? new Color(96, 204, 108) : Color.YELLOW);
 
-            g2d.drawLine(
-                    wiringFrom.x,
-                    wiringFrom.y,
-                    mouseX,
-                    mouseY
-            );
+            if(wiringFrom.model.isOutput) {
+                g2d.draw(makeWireCurve(wiringFrom.x, wiringFrom.y, targetX, targetY));
+            } else {
+                g2d.draw(makeWireCurve(targetX, targetY, wiringFrom.x, wiringFrom.y));
+            }
         }
 
-        // Draw all pins
-
-        for(Node n : circuit.getNodes()) {
-            n.drawPins(g2d);
+        // 4. Draw pins
+        for(NodeView view : nodeViews) {
+            view.drawPins(g2d);
         }
 
+        // 5. Draw hover ring + pin name label
         if(hoveredPin != null) {
-
-            g2d.setColor(Color.YELLOW);
-
+            g2d.setColor(wiringFrom != null ? new Color(96, 204, 108) : Color.YELLOW);
             g2d.setStroke(new BasicStroke(2));
-
             g2d.drawOval(
-                    hoveredPin.x - Pin.RADIUS - 3,
-                    hoveredPin.y - Pin.RADIUS - 3,
-                    Pin.RADIUS * 2 + 6,
-                    Pin.RADIUS * 2 + 6
+                    hoveredPin.x - PinView.RADIUS - 4,
+                    hoveredPin.y - PinView.RADIUS - 4,
+                   (PinView.RADIUS + 4) * 2,
+                   (PinView.RADIUS + 4) * 2
             );
+
+            String label = hoveredPin.model.getName();
+            FontMetrics fm = g2d.getFontMetrics();
+            int lx = hoveredPin.x - fm.stringWidth(label) / 2;
+            int ly = hoveredPin.y - PinView.RADIUS - 8;
+            g2d.setColor(new Color(20, 20, 20, 210));
+            g2d.fillRoundRect(lx - 4, ly - fm.getAscent(), fm.stringWidth(label) + 8, fm.getHeight(), 6, 6);
+            g2d.setColor(Color.WHITE);
+            g2d.drawString(label, lx, ly);
         }
     }
 }

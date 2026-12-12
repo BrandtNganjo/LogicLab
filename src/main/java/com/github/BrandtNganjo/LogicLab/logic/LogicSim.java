@@ -1,12 +1,8 @@
 package com.github.BrandtNganjo.LogicLab.logic;
 
-import java.util.Queue;
-import java.util.HashSet;
-import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.Set;
-
-import com.github.BrandtNganjo.LogicLab.UI.Node;
-import com.github.BrandtNganjo.LogicLab.UI.Wire;
+import java.util.LinkedHashSet;
 
 public class LogicSim {
 
@@ -15,13 +11,11 @@ public class LogicSim {
         UNSTABLE
     }
 
-    private static final int MAX_PROCESSED_NODES = 1000;
+    private static final int MAX_DELTA_CYCLES = 10000;
 
-    private final Queue<Node> updateQueue = new ArrayDeque<>();
-    private final Set<Node> queuedNodes = new HashSet<>();
     private final Circuit circuit;
+    private final Set<SimNode> dirtyNodes = new LinkedHashSet<>();
     private SimulationStatus status = SimulationStatus.STABLE;
-
     private boolean evaluating;
 
     public LogicSim(Circuit circuit) {
@@ -35,64 +29,61 @@ public class LogicSim {
         return status;
     }
 
-    public boolean isEvaluating() {
-        return evaluating;
-    }
-
     public boolean isStable() {
         return status == SimulationStatus.STABLE;
     }
 
-    public boolean isUnstable() {
-        return status == SimulationStatus.UNSTABLE;
+    public void markDirty(SimNode node) {
+        if(node != null) {
+            dirtyNodes.add(node);
+        }
     }
 
-    public void queueNode(Node node) {
-        if(node == null) return;
-        if(queuedNodes.add(node)) {
-            updateQueue.add(node);
+    public void markDirty(Collection<SimNode> nodes) {
+        if (nodes != null) {
+            dirtyNodes.addAll(nodes);
         }
     }
 
     public void evaluateAll() {
         if (evaluating) return;
-
-        updateQueue.clear();
-        queuedNodes.clear();
-
-        for(Node node : circuit.getNodes()) {
-            queueNode(node);
-        }
-
-        processQueue();
+        dirtyNodes.clear();
+        dirtyNodes.addAll(circuit.getNodes());
+        settle();
     }
 
-    public void processQueue() {
-        if (evaluating) return;
-
+    public void settle() {
+        if(evaluating) return;
         evaluating = true;
         status = SimulationStatus.STABLE;
 
         try {
-            int processedNodes = 0;
+            int cycles = 0;
 
-            while(!updateQueue.isEmpty()) {
-               if(processedNodes++ >= MAX_PROCESSED_NODES) {
-                   status = SimulationStatus.UNSTABLE;
-                   updateQueue.clear();
-                   queuedNodes.clear();
-                   break;
-               }
+            while(!dirtyNodes.isEmpty()) {
+                if(++cycles > MAX_DELTA_CYCLES) {
+                    status = SimulationStatus.UNSTABLE;
+                    dirtyNodes.clear();
+                    break;
+                }
 
-               Node node = updateQueue.poll();
-               queuedNodes.remove(node);
+                Set<SimNode> currentWave = new LinkedHashSet<>(dirtyNodes);
+                dirtyNodes.clear();
 
-               node.evaluate();
+                for(SimNode node : currentWave) {
+                    node.computeNextState();
+                }
 
-               for(Wire wire : circuit.getWires()) {
-                   if(wire.start.parent == node) {
-                       wire.push();
-                   }
+                for(SimNode node : currentWave) {
+                    for(SimPin output : node.getOutputs()) {
+                        if(output.commitState()) {
+                            for(SimWire wire : output.getOutgoingWires()) {
+                                if(wire.end.setState(output.getState())) {
+                                    dirtyNodes.add(wire.end.parent);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } finally {
